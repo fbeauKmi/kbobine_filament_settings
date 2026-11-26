@@ -317,7 +317,7 @@ class KbobineSettingsHelper:
         self.current = {}
         self.need_calibration = False
         self.spoolman = spoolman_datas
-        self.spool_name = "default"
+        self.spool_name = "Default"
         self.available_kbobine_datas = list(self.spoolman.get("kbobine", {}).keys())
         self.spool_id = self.spoolman.get("spool_id", "0")
         spool_id = str(self.spool_id)
@@ -722,13 +722,12 @@ class KbobineSettingsHelper:
         for action, values in actions.items():
             script = f"{action} {' '.join(values)}"
             try:
-                if hasattr(gcmd, "run_script"):
-                    if gcmd is not None:
-                        gcmd.run_script(script)
-                    else: 
-                        self.gcode.run_script(script)
+                if gcmd is not None and hasattr(gcmd, "run_script"):
+                    gcmd.run_script(script)
+                elif hasattr(self.gcode, "run_script"):
+                    self.gcode.run_script(script)
                 else:
-                   self.gcode.run_script_from_command(script) 
+                    self.gcode.run_script_from_command(script)
             except Exception as e:
                 logging.error(f"Failed to run gcode script '{script}': {e}")
 
@@ -788,7 +787,7 @@ class KbobineSettingsHelper:
         )
         self.show_settings()
         if self.apply_on_load:
-            self.apply_settings(list(self.current.keys()))
+            self.apply_settings(list(self.current.keys()), gcmd)
 
     cmd_SET_SPOOL_help = "Set loaded spool parameters"
 
@@ -803,7 +802,7 @@ class KbobineSettingsHelper:
         self.current.update(settings)
         self.gcode.respond_info(f"{self.spool_name} settings updated !")
         if self.apply_on_load:
-            self.apply_settings(list(settings.keys()))
+            self.apply_settings(list(settings.keys()), gcmd)
 
     cmd_SET_LOADED_MATERIAL_help = "Set current material parameters"
 
@@ -814,7 +813,7 @@ class KbobineSettingsHelper:
         self.current.update(settings)
         self.gcode.respond_info("loaded material settings updated !")
         if self.apply_on_load:
-            self.apply_settings(list(settings.keys()))
+            self.apply_settings(list(settings.keys()), gcmd)
 
     cmd_GET_SPOOL_help = "Get loaded spool parameters"
 
@@ -825,7 +824,14 @@ class KbobineSettingsHelper:
     cmd_LOAD_SPOOL_help = "Load spool parameters from local data"
 
     def cmd_LOAD_SPOOL(self, gcmd):
-
+        """Load spool parameters from local data"""
+        self.spool_name = (
+            self.local_data[str(self.spool_id)]["vendor"]
+            + " - "
+            + self.local_data[str(self.spool_id)]["material"]
+            + " - "
+            + self.local_data[str(self.spool_id)]["filament"]
+        )
         self.current = self.get_settings()
         self.show_settings()
 
@@ -842,9 +848,10 @@ class KbobineSettingsHelper:
     def cmd_LOAD_DEFAULT_MATERIAL(self, gcmd):
         """Load default material parameters instead of current spool"""
         self.current = self.default.copy()
+        self.spool_name = "Default"
         self.show_settings(type="loaded")
         if self.apply_on_load:
-            self.apply_settings(list(self.current.keys()))
+            self.apply_settings(list(self.current.keys()), gcmd)
 
     cmd_DEL_SPOOL_help = "Delete current spool from local data"
 
@@ -908,7 +915,7 @@ class KbobineSettingsHelper:
             else:
                 raise gcmd.error(f"Unknown spool ID {self.spool_id}")
             if self.apply_on_load:
-                self.apply_settings(list(self.current.keys()))
+                self.apply_settings(list(self.current.keys()), gcmd)
             self.prompt.cmd_PROMPT_CLOSE(gcmd)
             return
 
