@@ -6,6 +6,7 @@
 # - 2025-06-15: Initial version
 # - 2026-07-28: Fixed bug with E offset calculation and added support for pause/resume events
 # - 2026-11-09: fixes to support new motion queue and mutex in run_script_from_command
+# - 2026-12-01: Fix bug with E offset calculation when shrinkage is disabled and added support for pause/resume events
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
@@ -31,6 +32,7 @@ class Shrinkage:
         self.deltacenter = [0.0, 0.0]
         self.last_e = 0.0
         self.base_e = 0.0
+        self.offset_e = 0.0
         self.current_offset_e = 0.0
 
         self.printer.register_event_handler("klippy:connect", self._handle_connect)
@@ -93,21 +95,6 @@ class Shrinkage:
         self.th_homed = False
         self._disable_shrinkage()
 
-    def _check_allowed(self):
-        allowed = (
-            not self.pause_resume.get_status(None)["is_paused"]
-            and self.th_homed
-            and self.printing
-        )
-        if allowed != self.allowed:
-            self.allowed = allowed
-            if allowed:
-                self.base_e = (
-                    self.last_e
-                )  # Update base_e to the current last_e when shrinkage is enabled
-            else:
-                self._reset_offset_e()
-
     # Helper method to allow shrinkage
     def _is_printing(self):
         self.printing = True
@@ -116,16 +103,13 @@ class Shrinkage:
     def _disable_shrinkage(self):
         self.enable = False
         self.printing = False
-        self._reset_offset_e()
-
-    def _reset_offset_e(self):
-        offset = self.current_offset_e
+        self.allowed = False
+        # Adjust last E position to account for the offset
+        self.gcode_move.base_position[3] += self.current_offset_e
+        self.gcode_move.last_position[3] += self.current_offset_e
         self.current_offset_e = 0.0
-        script = f"SET_GCODE_OFFSET E_ADJUST={offset} MOVE=1"
-        if hasattr(self.gcode, "get_mutex") and not self.gcode.get_mutex().test():
-            self.gcode.run_script(script) 
-        else:   
-            self.gcode.run_script_from_command(script)
+        self.offset_e = 0.0
+
     # Helper method to return the current shrinkage parameters
     def get_status(self, eventtime):
         return {
@@ -167,7 +151,7 @@ class Shrinkage:
                 for pos, delta in zip(position[:2], self.deltacenter)
             ]
             position[2] *= self.shrinkage_z
-            position[3] = self.base_e + (position[3] - self.base_e) * (
+            position[3] = self.base_e + (position[3] - self.base_e - self.offset_e) * (
                 self.shrinkage_xy**2 * self.shrinkage_z
             )
         else:
@@ -179,16 +163,29 @@ class Shrinkage:
     def move(self, newpos, speed):
         # Shrinkage is only applied when the printer is printing
         # Disable the shrinkage when the printer is paused or not homed
-        self._check_allowed()
+
+        allowed = (
+            not self.pause_resume.get_status(None)["is_paused"]
+            and self.th_homed
+            and self.printing
+        )
+        if allowed != self.allowed:
+            self.allowed = allowed
+            if allowed:
+                self.base_e = self.last_e
+                self.offset_e = self.current_offset_e
+        self.last_e = newpos[3]
         if self.enable and self.allowed:
             newpos[:2] = [
                 pos / self.shrinkage_xy - delta
                 for pos, delta in zip(newpos[:2], self.deltacenter)
             ]
             newpos[2] /= self.shrinkage_z
-            self.last_e = newpos[3]  # Update last_e before modifying newpos[3]
-            newpos[3] = self.base_e + (self.last_e - self.base_e) / (
-                self.shrinkage_xy**2 * self.shrinkage_z
+            newpos[3] = (
+                self.offset_e
+                + self.base_e
+                + (self.last_e - self.base_e)
+                / (self.shrinkage_xy**2 * self.shrinkage_z)
             )
             self.current_offset_e = (
                 newpos[3] - self.last_e
