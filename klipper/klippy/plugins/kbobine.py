@@ -584,7 +584,7 @@ class KbobineSettingsHelper:
 
         return local_settings
 
-    def get_settings(self, namespace=None, include_defaults=True) -> dict:
+    def get_settings(self, namespace=None, include_defaults=True, gcmd=None) -> dict:
         """Get settings from the local data for the current spool and namespace"""
         if namespace is None:
             namespace = self.get_namespace()
@@ -618,6 +618,7 @@ class KbobineSettingsHelper:
                 f"{sentence} , do you want to calibrate it now ?",
                 yes_action=self.calibrate_gcode.render(),
                 title=self.spool_name,
+                gcmd=gcmd,
             )
 
         merged_settings = {
@@ -778,7 +779,8 @@ class KbobineSettingsHelper:
         else:
             raise gcmd.error(f"Unknown host {host}")
 
-        self.current = self.get_settings()
+
+        self.current = self.get_settings(gcmd=gcmd)
 
         self.save_remote_data()
 
@@ -794,6 +796,9 @@ class KbobineSettingsHelper:
     def cmd_SET_SPOOL(self, gcmd):
         """Set loaded spool parameters"""
         params = gcmd.get_command_parameters()
+        if len(params) == 0:
+            return
+
         settings = self.validate_settings(params)
 
         self.update_local_data(settings)
@@ -809,6 +814,9 @@ class KbobineSettingsHelper:
     def cmd_SET_LOADED_MATERIAL(self, gcmd):
         """Set current material parameters"""
         params = gcmd.get_command_parameters()
+        if len(params) == 0:
+            return
+        
         settings = self.validate_settings(params)
         self.current.update(settings)
         self.gcode.respond_info("loaded material settings updated !")
@@ -825,6 +833,10 @@ class KbobineSettingsHelper:
 
     def cmd_LOAD_SPOOL(self, gcmd):
         """Load spool parameters from local data"""
+        if self.spool_id == "0":
+            self.gcode.respond_info("No spool loaded, nothing to load")
+            return
+        
         self.spool_name = (
             self.local_data[str(self.spool_id)]["vendor"]
             + " - "
@@ -832,7 +844,7 @@ class KbobineSettingsHelper:
             + " - "
             + self.local_data[str(self.spool_id)]["filament"]
         )
-        self.current = self.get_settings()
+        self.current = self.get_settings(gcmd=gcmd)
         self.show_settings()
 
     cmd_GET_LOADED_MATERIAL_help = "Get current material parameters"
@@ -902,7 +914,7 @@ class KbobineSettingsHelper:
                 self.gcode.respond_info("Default settings loaded !")
                 self.show_settings(type="loaded")
             elif str(self.spool_id) in self.local_data:
-                self.current = self.get_settings()
+                self.current = self.get_settings(gcmd=gcmd)
                 self.spool_name = (
                     self.local_data[str(self.spool_id)]["vendor"]
                     + " - "
@@ -944,6 +956,7 @@ class KbobineSettingsHelper:
             colors=colors,
             action="SELECT_MATERIAL",
             title="Select Material",
+            gcmd=gcmd
         )
 
 
@@ -976,10 +989,15 @@ class PromptUIHelper:
     def _respond_prompt(self, cmds, gcmd=None):
         RESPOND = 'RESPOND TYPE=command MSG="action:prompt_'
         commands = (f'{RESPOND}{cmd}"' for cmd in cmds)
-        if hasattr(gcmd, "run_script"):
-            gcmd.run_script("\n".join(commands))
+        script = "\n".join(commands)
+        if gcmd is not None and hasattr(gcmd, "run_script"):
+            gcmd.run_script(script)
+        elif hasattr(self.gcode, "run_script"):
+            self.gcode.run_script(script)
+        elif hasattr(self.gcode, "run_script_from_command"):
+            self.gcode.run_script_from_command(script, gcmd=gcmd)
         else:
-            self.gcode.run_script_from_command("\n".join(commands))
+            logging.error("Unable to respond to prompt: gcode has no script dispatcher")
 
     def select(
         self,
