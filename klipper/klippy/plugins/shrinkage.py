@@ -91,7 +91,7 @@ class Shrinkage:
         if 2 in homing_state.get_axes():
             self.th_homed = True
 
-    def motor_off(self):
+    def motor_off(self, print_time=None):
         self.th_homed = False
         self._disable_shrinkage()
 
